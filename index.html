@@ -459,6 +459,19 @@
             }
         }
     </style>
+<style>
+
+@media(max-width:600px){
+ .compose-actions,.compose-header,.btn-group,.countdown{flex-wrap:wrap;gap:8px}
+ .compose-actions .btn-group{width:100%}
+ .btn-group .btn{flex:1;min-height:46px;padding:10px;white-space:normal}
+ .compose-section,.countdown-section{padding:16px}
+ .countdown-unit{min-width:0}
+ textarea{font-size:16px}
+ .capsule,.compose-section{overflow-wrap:anywhere}
+}
+
+</style>
 </head>
 
 <body>
@@ -498,7 +511,12 @@
                 <h2 class="compose-title">Votre Capsule</h2>
                 <span class="draft-count" id="draft-count">0 brouillon(s)</span>
             </div>
-            <textarea id="draft-content"
+            <details id="notebook" style="margin-bottom:1rem">
+                <summary style="cursor:pointer;padding:12px 0">Relire mes brouillons</summary>
+                <div id="draft-list"></div>
+            </details>
+            <p style="margin-bottom:14px;font-size:.9rem;line-height:1.5">Votre carnet reste dans ce navigateur. Le dimanche à 18 h UTC, vous pouvez ajouter une capsule à votre fil local.</p>
+            <textarea id="draft-content" maxlength="500" aria-label="Votre capsule"
                 placeholder="Prenez le temps de formuler votre pensée. Elle attendra dimanche..."></textarea>
             <div class="compose-actions">
                 <span class="char-count"><span id="char-current">0</span> / 500 caractères</span>
@@ -572,6 +590,7 @@
 
             if (logoClickCount >= 3) {
                 demoMode = !demoMode;
+                manager.setDemoMode(demoMode);
                 document.getElementById('demo-badge').style.display = demoMode ? 'block' : 'none';
                 updateUI();
                 logoClickCount = 0;
@@ -638,7 +657,11 @@
         // ============================================
         const textarea = document.getElementById('draft-content');
 
+        const pendingKey='slow-social:unsaved';
+        try { textarea.value=sessionStorage.getItem(pendingKey)||''; } catch {}
+        document.getElementById('char-current').textContent=textarea.value.length;
         textarea.addEventListener('input', () => {
+            try { sessionStorage.setItem(pendingKey,textarea.value.slice(0,500)); } catch {}
             const len = textarea.value.length;
             document.getElementById('char-current').textContent = len;
             if (len > 500) {
@@ -646,12 +669,24 @@
             }
         });
 
+        let editingId = null;
+        function storeEntry(content) {
+            const all = manager.getAllDrafts();
+            const original = all.find(d=>d.id===editingId && d.status==='draft');
+            if(!original) return manager.saveDraft(content);
+            original.content=content;
+            manager.db.setItem(manager.STORAGE_KEY, JSON.stringify(all));
+            return original;
+        }
+
         function saveDraft() {
             const content = textarea.value.trim();
             if (!content) return alert('Écrivez quelque chose avant de sauvegarder.');
 
-            manager.saveDraft(content);
+            storeEntry(content);
+            editingId=null;
             textarea.value = '';
+            try { sessionStorage.removeItem(pendingKey); } catch {}
             document.getElementById('char-current').textContent = '0';
             updateDraftCount();
             showToast('Brouillon sauvegardé ✓');
@@ -659,6 +694,24 @@
 
         function updateDraftCount() {
             const drafts = manager.getAllDrafts().filter(d => d.status === 'draft');
+            const list = document.getElementById('draft-list');
+            list.replaceChildren();
+            if(!drafts.length) list.textContent='Aucun brouillon enregistré.';
+            for(const draft of drafts.reverse()){
+                const button=document.createElement('button');
+                button.className='btn btn-secondary';
+                button.style.cssText='display:block;text-align:left;margin:6px 0;width:100%;white-space:normal;overflow-wrap:anywhere';
+                button.textContent=new Date(draft.timestamp).toLocaleDateString('fr-CH')+' · '+draft.content.slice(0,85)+(draft.content.length>85?'…':'');
+                button.onclick=()=>{
+                    if(textarea.value.trim() && textarea.value!==draft.content) saveDraft();
+                    editingId=draft.id;
+                    textarea.value=draft.content;
+                    textarea.dispatchEvent(new Event('input'));
+                    document.getElementById('notebook').open=false;
+                    textarea.focus();
+                };
+                list.append(button);
+            }
             document.getElementById('draft-count').textContent = `${drafts.length} brouillon(s)`;
         }
 
@@ -673,27 +726,20 @@
             }
 
             const content = textarea.value.trim();
-            if (!content) {
-                // Try to publish latest draft
-                const drafts = manager.getAllDrafts().filter(d => d.status === 'draft');
-                if (drafts.length === 0) return alert('Aucun brouillon à publier.');
-
-                const result = manager.publishDraft(drafts[drafts.length - 1].id);
-                if (result.success) {
-                    showToast('Capsule publiée ! 🎉');
-                    renderFeed();
-                    updateDraftCount();
-                }
-            } else {
-                // Save and publish in one go
-                const draft = manager.saveDraft(content);
-                manager.publishDraft(draft.id);
-                textarea.value = '';
-                document.getElementById('char-current').textContent = '0';
-                showToast('Capsule publiée ! 🎉');
-                renderFeed();
-                updateDraftCount();
+            if(!content){
+                document.getElementById('notebook').open=true;
+                showToast('Choisissez un brouillon ou écrivez une capsule.');
+                return;
             }
+            const draft=storeEntry(content);
+            const result=manager.publishDraft(draft.id);
+            if(!result.success) return showToast(result.message);
+            editingId=null;
+            textarea.value='';
+            textarea.dispatchEvent(new Event('input'));
+            showToast('Capsule ajoutée au fil local ✓');
+            renderFeed();
+            updateDraftCount();
         }
 
         // ============================================
@@ -727,7 +773,7 @@
                             <div class="capsule-time">${formatTime(cap.publishedAt)}</div>
                         </div>
                     </div>
-                    <div class="capsule-content">${cap.content}</div>
+                    <div class="capsule-content" style="white-space:pre-wrap;overflow-wrap:anywhere"></div>
                     <div class="capsule-footer">
                         <div class="capsule-likes">
                             <button class="like-btn" onclick="likeCapsule('${cap.id}')">♡</button>
@@ -737,6 +783,7 @@
                     </div>
                 </article>
             `).join('');
+            container.querySelectorAll('.capsule-content').forEach((node,i)=>node.textContent=allCapsules[i].content);
         }
 
         function formatTime(isoString) {
@@ -780,7 +827,11 @@
         // INIT
         // ============================================
         updateUI();
-        setInterval(updateCountdown, 1000);
+        setInterval(() => {
+            const enabled = demoMode || isSundayWindow();
+            if (document.getElementById('publish-btn').disabled === enabled) updateUI();
+            else updateCountdown();
+        }, 1000);
     </script>
 </body>
 
