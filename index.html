@@ -514,11 +514,13 @@
             <details id="notebook" style="margin-bottom:1rem">
                 <summary style="cursor:pointer;padding:12px 0">Relire mes brouillons</summary>
                 <div id="draft-list"></div>
+                <button class="btn btn-secondary" id="backup-notebook" type="button">Télécharger mon carnet (.txt)</button>
+                <p id="backup-help" style="font-size:.9rem">Brouillons et capsules enregistrés sur cet appareil. Le texte en cours doit être sauvegardé avant l’export.</p>
             </details>
             <p style="margin-bottom:14px;font-size:.9rem;line-height:1.5">Votre carnet reste dans ce navigateur. Le dimanche à 18 h UTC, vous pouvez ajouter une capsule à votre fil local.</p>
             <textarea id="draft-content" maxlength="500" aria-label="Votre capsule"
                 placeholder="Prenez le temps de formuler votre pensée. Elle attendra dimanche..."></textarea>
-            <div class="compose-actions">
+            <div class="compose-actions" style="flex-wrap:wrap;gap:8px">
                 <span class="char-count"><span id="char-current">0</span> / 500 caractères</span>
                 <div class="btn-group">
                     <button class="btn btn-secondary" onclick="saveDraft()">Sauvegarder</button>
@@ -669,7 +671,25 @@
             }
         });
 
-        let editingId = null;
+        const editKey='slow-social:editing';
+        let editingId=null;
+        try{
+            const id=sessionStorage.getItem(editKey);
+            if(textarea.value&&id&&manager.getAllDrafts().some(row=>row.status==='draft'&&row.id===Number(id)))editingId=Number(id);
+        }catch{}
+        function setEdit(id){
+            editingId=id;
+            try{if(id===null)sessionStorage.removeItem(editKey);else sessionStorage.setItem(editKey,String(id))}catch{}
+        }
+        document.getElementById('backup-notebook').onclick=()=>{
+            const all=manager.getAllDrafts();
+            if(!all.length)return showToast('Le carnet est encore vide.');
+            const entries=all.map(row=>(row.status==='draft'?'Brouillon':'Capsule')+' · '+new Date(row.publishedAt||row.timestamp).toLocaleString('fr-CH')+'\n'+row.content);
+            const link=document.createElement('a');
+            link.download='slow-social.txt';
+            link.href=URL.createObjectURL(new Blob([entries.join('\n\n')],{type:'text/plain;charset=utf-8'}));
+            link.click();setTimeout(()=>URL.revokeObjectURL(link.href),20000);
+        };
         function storeEntry(content) {
             const all = manager.getAllDrafts();
             const original = all.find(d=>d.id===editingId && d.status==='draft');
@@ -684,7 +704,7 @@
             if (!content) return alert('Écrivez quelque chose avant de sauvegarder.');
 
             storeEntry(content);
-            editingId=null;
+            setEdit(null);
             textarea.value = '';
             try { sessionStorage.removeItem(pendingKey); } catch {}
             document.getElementById('char-current').textContent = '0';
@@ -704,7 +724,7 @@
                 button.textContent=new Date(draft.timestamp).toLocaleDateString('fr-CH')+' · '+draft.content.slice(0,85)+(draft.content.length>85?'…':'');
                 button.onclick=()=>{
                     if(textarea.value.trim() && textarea.value!==draft.content) saveDraft();
-                    editingId=draft.id;
+                    setEdit(draft.id);
                     textarea.value=draft.content;
                     textarea.dispatchEvent(new Event('input'));
                     document.getElementById('notebook').open=false;
@@ -734,7 +754,7 @@
             const draft=storeEntry(content);
             const result=manager.publishDraft(draft.id);
             if(!result.success) return showToast(result.message);
-            editingId=null;
+            setEdit(null);
             textarea.value='';
             textarea.dispatchEvent(new Event('input'));
             showToast('Capsule ajoutée au fil local ✓');
@@ -776,13 +796,30 @@
                     <div class="capsule-content" style="white-space:pre-wrap;overflow-wrap:anywhere"></div>
                     <div class="capsule-footer">
                         <div class="capsule-likes">
-                            <button class="like-btn" onclick="likeCapsule('${cap.id}')">♡</button>
+                            <button type="button" class="like-btn" aria-label="J’aime cette capsule" aria-pressed="false" style="min-width:44px;min-height:44px">♡</button>
                             <span>${cap.likes || 0}</span>
                         </div>
                         <span style="font-size: 0.8rem; color: var(--text-muted);">Rituel du Dimanche</span>
                     </div>
                 </article>
             `).join('');
+            container.querySelectorAll('.like-btn').forEach((button,i)=>{
+                const cap=allCapsules[i];
+                const key='slow-social:like:'+cap.id;
+                let liked=false;
+                try{liked=localStorage.getItem(key)==='yes'}catch{}
+                const display=()=>{
+                    button.setAttribute('aria-pressed',String(liked));
+                    button.textContent=liked?'♥':'♡';
+                    button.nextElementSibling.textContent=String((cap.likes||0)+Number(liked));
+                };
+                button.onclick=()=>{
+                    liked=!liked;display();
+                    try{if(liked)localStorage.setItem(key,'yes');else localStorage.removeItem(key)}catch{}
+                    showToast(liked?'Ajouté à vos favoris sur cet appareil':'Retiré de vos favoris');
+                };
+                display();
+            });
             container.querySelectorAll('.capsule-content').forEach((node,i)=>node.textContent=allCapsules[i].content);
         }
 
@@ -797,9 +834,6 @@
             });
         }
 
-        function likeCapsule(id) {
-            showToast('❤️ Apprécié');
-        }
 
         // ============================================
         // UI HELPERS
